@@ -54,7 +54,8 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;background:va
 .overlay{position:fixed;inset:0;display:grid;place-items:center;
   padding:calc(env(safe-area-inset-top,0px) + 16px) max(16px,env(safe-area-inset-right,0px)) calc(env(safe-area-inset-bottom,0px) + 16px) max(16px,env(safe-area-inset-left,0px));
   background:radial-gradient(ellipse at 50% 40%,rgba(20,3,31,.35),rgba(20,3,31,.88))}
-.card{width:min(520px,100%);text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px;max-height:100%;overflow:auto}
+.card{width:min(520px,100%);text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px;max-height:100%;overflow:auto;box-sizing:border-box;
+  padding:22px 20px;border-radius:22px;background:rgba(18,3,30,.86);border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 60px rgba(0,0,0,.45)}
 .eyebrow{font-weight:700;letter-spacing:.32em;text-transform:uppercase;color:var(--surf);font-size:15px}
 h1{font-family:var(--display);font-weight:400;margin:0;line-height:.92;font-size:clamp(48px,13vw,104px);
   background:linear-gradient(180deg,#fff6a8 0%,#ffb347 38%,#ff3d9a 70%,#9b2cff 100%);-webkit-background-clip:text;background-clip:text;color:transparent;
@@ -80,6 +81,13 @@ h2{font-family:var(--display);font-weight:400;margin:0;font-size:clamp(40px,10vw
 .newbest{color:var(--gold);font-family:var(--display);font-size:20px;margin:0;animation:pulse2 .6s ease-in-out infinite alternate}
 @keyframes pulse2{to{opacity:.55}}
 .touch-only{display:none}
+@media (max-height:520px) and (orientation:landscape){
+  .card{width:min(760px,100%);display:grid;grid-template-columns:1fr 1fr;gap:10px 22px;align-items:center;padding:14px 18px}
+  .card>*{grid-column:1}.card .keys,.card .btn,.card .best,.card .row,.card .stats,.card .newbest{grid-column:2}
+  #titleScreen .card .keys{grid-row:1/span 2}
+  h1{font-size:clamp(36px,11vh,60px)} h2{font-size:clamp(30px,10vh,52px)} .tag{font-size:16px}
+  .keys{font-size:15px;padding:10px 14px}.btn{font-size:20px;padding:10px 24px;min-height:48px}
+}
 @media (hover:none) and (pointer:coarse){.touch-only{display:block}.desk-only{display:none}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -156,9 +164,10 @@ h2{font-family:var(--display);font-weight:400;margin:0;font-size:clamp(40px,10vw
 /* ---------- constants ---------- */
 const LANE = 2.4, ROAD = 3.9, WALK = 2.4, CAMB = 6, FAR = 150, NEAR = -CAMB + 0.45;
 const BASE_SPEED = 15, MAX_SPEED = 36;
+const HEAT_MSG = { 2: '★★ MORE TRAFFIC', 3: '★★★ TIGHTER CORNERS', 4: '★★★★ COPS STAY LONGER', 5: '★★★★★ FULL HEAT' };
 const GRAV = 46, JUMP_V = 13.2, SLIDE_T = 0.62;
 const TURN_WINDOW_NEAR = -1.8;
-const turnFar = () => Math.max(10, G.speed * 0.85); // ~0.85 s to react at any speed
+const turnFar = () => Math.max(10, G.speed * (0.95 - G.heat * 0.04)); // 0.91 s at 1★ → 0.75 s at 5★
 const rmQuery = matchMedia('(prefers-reduced-motion: reduce)');
 const RM = () => rmQuery.matches;
 
@@ -358,7 +367,7 @@ function newRun(attract) {
     copT: 0, introT: attract ? 0 : 3.2, copX: 0, copZ: -6, invuln: 0,
     shield: 0, magnet: 0, x2: 0, heat: 1,
     nextRow: 40, nextScene: 0, nextTurn: attract ? Infinity : rnd(320, 420), turn: null,
-    turnFlash: 0, turnDir: 0, bufferedSlide: false, deathReason: ''
+    turnFlash: 0, turnDir: 0, bufferedSlide: false, jumpBuf: 0, deathReason: ''
   };
   obstacles = []; pickups = []; scenery = []; particles = [];
   camX = 0; skyShift = skyShiftTarget = 0;
@@ -418,7 +427,7 @@ function spawnRow(wz) {
     if (t === 'barrier') addCashLine(L, wz - 5, 5, 2.4, { start: wz - 5, len: 10, h: 1.3 });
     else addCashLine(L, wz - 3, 3, 2.0);
   } else if (r < 0.72) { // traffic lane
-    const L = pick(lanes), oncoming = diff > 0.12 && Math.random() < 0.5;
+    const L = pick(lanes), oncoming = diff > 0.12 && Math.random() < 0.3 + G.heat * 0.08;
     if (oncoming) {
       if (!inTurnZone(wz + 30) && laneFreeBetween(L, G.dist, wz + 36)) addObs('car', L, wz + 30, { vz: rnd(9, 14) + diff * 6, oncoming: true });
       else addObs('car', L, wz + 2);
@@ -463,6 +472,7 @@ function act(a) {
     if (nl !== G.lane) { G.laneFrom = G.lane; G.lane = nl; sfx.lane(); }
   } else if (a === 'jump') {
     if (G.y <= 0.001) { G.vy = JUMP_V; G.sliding = 0; sfx.jump(); }
+    else G.jumpBuf = 0.14; // pressed just before landing: fire on touchdown
   } else if (a === 'slide') {
     if (G.y > 0.001) { G.vy = Math.min(G.vy, -20); G.bufferedSlide = true; }
     else { G.sliding = SLIDE_T; sfx.slide(); }
@@ -470,11 +480,15 @@ function act(a) {
 }
 window.addEventListener('keydown', e => {
   const k = e.key;
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(k)) e.preventDefault();
+  // only swallow keys mid-run; on menus Space/Enter must still press the focused button
+  if (mode === 'play' && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(k)) e.preventDefault();
   if (e.repeat && keysDown.has(k)) return;
   keysDown.add(k);
   if (mode === 'title' && (k === 'Enter' || k === ' ')) { if (document.activeElement && document.activeElement.tagName === 'BUTTON') return; startGame(); return; }
-  if (mode === 'over' && overTimer <= 0 && (k === 'Enter' || k === ' ' || k === 'r' || k === 'R')) { if (document.activeElement && document.activeElement.tagName === 'BUTTON') return; startGame(); return; }
+  if (mode === 'over') {
+    if (k === 'r' || k === 'R') { if (overTimer <= 0) startGame(); return; }
+    if (k === 'Enter' || k === ' ') { if (document.activeElement && document.activeElement.tagName === 'BUTTON') return; e.preventDefault(); if (overTimer <= 0) startGame(); return; }
+  }
   if (k === 'p' || k === 'P' || k === 'Escape') { if (mode === 'play') pauseGame(); else if (mode === 'pause') resumeGame(); return; }
   if (k === 'm' || k === 'M') { setMuted(!muted); return; }
   const map = { ArrowLeft: 'left', a: 'left', A: 'left', ArrowRight: 'right', d: 'right', D: 'right', ArrowUp: 'jump', w: 'jump', W: 'jump', ' ': 'jump', ArrowDown: 'slide', s: 'slide', S: 'slide' };
@@ -495,7 +509,7 @@ const endTouch = () => { touch = null; };
 cvs.addEventListener('pointerup', endTouch); cvs.addEventListener('pointercancel', endTouch);
 
 $('playBtn').addEventListener('click', startGame);
-$('againBtn').addEventListener('click', startGame);
+$('againBtn').addEventListener('click', () => { if (overTimer <= 0) startGame(); });
 $('resumeBtn').addEventListener('click', resumeGame);
 $('quitBtn').addEventListener('click', toTitle);
 $('menuBtn').addEventListener('click', toTitle);
@@ -532,7 +546,7 @@ const REASONS = {
   car: ['Wrecked', 'Ran into a parked car.'],
   oncoming: ['Head-On', 'Met oncoming traffic the hard way.'],
   wall: ['Dead End', 'Missed the turn and kissed the wall.'],
-  cops: ['Busted Up', 'The cops caught up. Two stumbles within six seconds is one too many.']
+  cops: ['Busted Up', 'The cops caught up. A second stumble while they were on your tail ended it.']
 };
 function die(reason) {
   if (mode !== 'play') return;
@@ -552,7 +566,7 @@ function finishRun() {
   ui.newBest.hidden = !isBest; ui.bestOver.textContent = isBest ? '' : `Best ${fmt(best)}`;
   show(ui.hud, false); show(ui.over, true);
   if (sirenGain) sirenGain.gain.setTargetAtTime(0, AC.currentTime, 0.1);
-  setTimeout(() => { if (mode === 'over') $('againBtn').focus(); }, 50);
+  setTimeout(() => { if (mode === 'over') $('againBtn').focus(); }, 480); // after the anti-mash guard
 }
 
 /* ---------- turns ---------- */
@@ -585,13 +599,15 @@ function toastMsg(text, dur = 1.2) { ui.toast.textContent = text; ui.toast.class
 function update(dt) {
   const g = G;
   g.t += dt;
+  const live = mode === 'play' || mode === 'title';
   const sp = g.speed;
-  const dz = sp * dt;
+  const dz = live ? sp * dt : 0; // the crash freezes the street; only fx keep moving
   g.dist += dz;
-  if (!g.attract) {
-    g.speed = Math.min(MAX_SPEED, BASE_SPEED + g.dist * 0.0075);
+  if (!g.attract && live) {
+    // ramps to 36 by 2,800 m, then keeps creeping to 42 so the late game never flatlines
+    g.speed = Math.min(MAX_SPEED, BASE_SPEED + g.dist * 0.0075) + clamp((g.dist - 2800) * 0.002, 0, 6);
     const heat = clamp(1 + Math.floor(g.dist / 700), 1, 5);
-    if (heat !== g.heat) { g.heat = heat; renderStars(true); sfx.star(); toastMsg('HEAT ' + '★'.repeat(heat), 1.3); }
+    if (heat !== g.heat) { g.heat = heat; renderStars(true); sfx.star(); toastMsg(HEAT_MSG[heat] || 'HEAT ' + heat, 1.6); }
   }
 
   // lateral
@@ -603,8 +619,13 @@ function update(dt) {
   // vertical
   if (g.y > 0 || g.vy > 0) {
     g.vy -= GRAV * dt; g.y += g.vy * dt;
-    if (g.y <= 0) { g.y = 0; g.vy = 0; if (g.bufferedSlide) { g.bufferedSlide = false; g.sliding = SLIDE_T; sfx.slide(); } }
+    if (g.y <= 0) {
+      g.y = 0; g.vy = 0;
+      if (g.jumpBuf > 0 && mode === 'play') { g.jumpBuf = 0; g.vy = JUMP_V; g.bufferedSlide = false; sfx.jump(); }
+      else if (g.bufferedSlide) { g.bufferedSlide = false; g.sliding = SLIDE_T; sfx.slide(); }
+    }
   }
+  if (g.jumpBuf > 0) g.jumpBuf -= dt;
   if (g.sliding > 0) g.sliding -= dt;
   g.run += dt * (6 + sp * 0.35);
   if (g.stumbleT > 0) g.stumbleT -= dt;
@@ -641,7 +662,7 @@ function update(dt) {
   for (let i = obstacles.length - 1; i >= 0; i--) {
     const o = obstacles[i];
     const prev = o.wz - g.dist + dz;
-    if (o.vz && !(g.turn && o.wz > g.turn.wz - 1)) o.wz -= o.vz * dt; // parked behind the corner until it's revealed
+    if (o.vz && live && !(g.turn && o.wz > g.turn.wz - 1)) o.wz -= o.vz * dt; // parked behind the corner until it's revealed
     if (o.smashed) { o.smashed -= dt * 3; if (o.smashed <= 0) { obstacles.splice(i, 1); continue; } }
     const z = o.wz - g.dist;
     o.zRel = z;
@@ -712,7 +733,7 @@ function stumble(o) {
   g.stumbleT = 0.6; shake = RM() ? 0 : 0.35;
   burst(g.x, 0.4, 0.3, '#ff7a3d', 10);
   if (g.copT > 0) { die('cops'); return; }
-  g.copT = 6.5;
+  g.copT = 5 + g.heat; // cops hang on longer as heat rises
   toastMsg('COPS ON YOUR TAIL', 1.2); g.introT = 0;
 }
 function burst(x, y, z, col, n) {
