@@ -5,7 +5,7 @@ Source: the CC0 MakeHuman data in the npm package `ara3d-data`.
   pip install numpy pillow
   python3 build_assets.py <path to package/assets> <output folder>
 """
-import gzip, json, struct, sys
+import base64, gzip, json, struct, sys
 import numpy as np
 from PIL import Image
 
@@ -157,10 +157,18 @@ class Pack:
         s.h[name] = [t.strip('<'), len(s.b), a.size]
         s.b += a.tobytes(); s.b += b'\0' * (-len(s.b) % 4)
 
+    def sparse(s, name, arr, scale):
+        # store only the vertices that move: an index list plus their offsets
+        q = np.round(np.asarray(arr, 'f8') * scale).astype('<i2')
+        moved = np.nonzero(np.abs(q).max(1) > 0)[0]
+        s.add(name + 'Idx', moved, '<u2'); s.add(name, q[moved], '<i2')
+
     def write(s, f, **extra):
+        # a JS module holding base64: the host serves .js to every visitor, unlike .bin
         j = json.dumps({'arrays': s.h, **extra}).encode(); j += b' ' * (-len(j) % 4)
-        open(OUT + f, 'wb').write(struct.pack('<I', len(j)) + j + s.b)
-        print(f, len(j) + len(s.b))
+        raw = struct.pack('<I', len(j)) + j + s.b
+        open(OUT + f, 'w').write('export default "' + base64.b64encode(raw).decode() + '";\n')
+        print(f, len(raw))
 
 
 lash = load('proxies/eyelashes_eyelashes02.pack')
@@ -190,11 +198,11 @@ common.add('index', tri, '<u2')
 common.add('uv', T, '<u2', 65535)
 n = len(CLIENTS)
 for k, name in enumerate(('wince', 'smile', 'open')):
-    common.add(name, P[:, (n + k) * 3:(n + k) * 3 + 3], '<i2', CM * QS)
+    common.sparse(name, P[:, (n + k) * 3:(n + k) * 3 + 3], CM * QS)
 lv, lu, li = proxy_mesh(lash); bv, bu, bi = proxy_mesh(ball)
 common.add('lashIndex', li, '<u2'); common.add('lashUv', np.clip(lu, 0, 1), '<u2', 65535)
 common.add('eyeIndex', bi, '<u2'); common.add('eyeUv', np.clip(bu, 0, 1), '<u2', 65535)
-common.write('head.bin')
+common.write('head.js')
 
 for k, (cid, eth, sex, old, skin, brow, _) in enumerate(CLIENTS):
     s = shapes[k]; pk = Pack(); CENTER = center(s)
@@ -206,7 +214,7 @@ for k, (cid, eth, sex, old, skin, brow, _) in enumerate(CLIENTS):
         pk.add(nm, f0[vs] - CENTER, '<i2', CM * QS)
         for mn, d in ('Wince', WINCE), ('Smile', SMILE), ('Open', -CLOSE):
             pk.add(nm + mn, (fit(px, s + d) - f0)[vs], '<i2', CM * QS)
-    pk.write(cid + '.bin')
+    pk.write(cid + '.js')
     im = Image.open(f'{SRC}textures/skin_{skin}.jpg').convert('RGB')
     W, H = im.size
     box = (lo[0] * W, (1 - hi[1]) * H, hi[0] * W, (1 - lo[1]) * H)

@@ -10,8 +10,8 @@ const rubber = new T.MeshPhysicalMaterial({ color: 0xf3c9c4, roughness: .55, she
 const cotton = new T.MeshStandardMaterial({ color: 0xfbfaf6, roughness: 1 });
 const wood = new T.MeshStandardMaterial({ color: 0xd9b98c, roughness: .75 });
 // clear in the middle, bright at the edges and on highlights
-const clear = m => { m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'float fr=pow(1.-abs(dot(normalize(vViewPosition),normal)),2.2); diffuseColor.a=clamp(opacity*.35+fr*.6+dot(reflectedLight.directSpecular+clearcoatSpecularDirect,vec3(.5))+dot(clearcoatSpecularIndirect,vec3(.25)),0.,.95);\n#include <opaque_fragment>'); }; return m; };
-export const glass = () => clear(new T.MeshPhysicalMaterial({ color: 0xeef6f8, roughness: .04, transparent: true, opacity: .2, clearcoat: 1, clearcoatRoughness: .03, side: T.DoubleSide, depthWrite: false, envMapIntensity: 1.6 }));
+const clear = m => { m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb*=.12;').replace('#include <opaque_fragment>', 'float fr=pow(1.-abs(dot(normalize(vViewPosition),normal)),2.2); diffuseColor.a=clamp(opacity*.12+fr*.6+dot(reflectedLight.directSpecular+clearcoatSpecularDirect,vec3(.5))+dot(clearcoatSpecularIndirect,vec3(.25)),0.,.95);\n#include <opaque_fragment>'); }; return m; };
+export const glass = () => clear(new T.MeshPhysicalMaterial({ color: 0xeef6f8, roughness: .04, transparent: true, opacity: .2, clearcoat: 1, clearcoatRoughness: .03, side: T.DoubleSide, depthWrite: false, envMapIntensity: 2.6 }));
 
 const V = (x, y, z = 0) => new T.Vector3(x, y, z);
 const M = (g, m, p, r) => { const o = new T.Mesh(g, m); if (p) o.position.set(...p); if (r) o.rotation.set(...r); o.castShadow = !m.transparent; return o; };
@@ -34,7 +34,7 @@ function vacuum() {
   const body = lathe([[.9, 2.68], [.93, 2.75], [.93, 3.05], [.9, 3.1], [.97, 3.18], [1.02, 4.4], [1.02, 9.6], [.9, 10.2], [0, 10.4]], white);
   const ring = lathe([[.91, 2.66], [.96, 2.72], [.96, 3.02], [.91, 3.08]], black);
   const btn = M(new T.CapsuleGeometry(.24, .55, 6, 20), steel, [-.2, 5, .92]); const led = M(new T.SphereGeometry(.07, 12, 12), new T.MeshBasicMaterial({ color: 0x8fe8ff }), [-.2, 6.1, 1.0]);
-  const bits = new T.InstancedMesh(new T.TubeGeometry(new T.CatmullRomCurve3([V(-.13, 0), V(-.04, .05, .04), V(.05, -.03, .02), V(.14, .03, -.04)]), 10, .017, 5), new T.MeshPhysicalMaterial({ roughness: .5, clearcoat: .3 }), 420);
+  const bits = new T.InstancedMesh(new T.TubeGeometry(new T.CatmullRomCurve3([V(-.13, 0), V(-.04, .05, .04), V(.05, -.03, .02), V(.14, .03, -.04)]), 8, .042, 7), new T.MeshPhysicalMaterial({ roughness: .32, clearcoat: .7, clearcoatRoughness: .2 }), 420);
   bits.count = 0; bits.frustumCulled = false; bits.position.y = .5;
   const holder = lean(.93, 1.92, chamber, back, bits, ring, body, btn, led); holder.position.x = .95;
   const o = group(tip, holder); o.userData = { bits, inlet: neck, n: 0 }; return o;
@@ -45,12 +45,20 @@ export function fillChamber(tool, amount, seed) { // collected sebum piles up in
   for (let i = 0; i < k && tool.userData.n < 420; i++) {
     const n = tool.userData.n++, a = n * 2.4, r = Math.sqrt((n * .618) % 1) * .62, h = n / 420 * 1.7 + (n * .377 % 1) * .22;
     _o.position.set(Math.cos(a) * r, h, Math.sin(a) * r); _o.rotation.set(n * 1.3, n * 2.1, n * .7); _o.scale.setScalar(.7 + (n * .271 % 1) * .8); _o.updateMatrix();
-    bits.setMatrixAt(n, _o.matrix); bits.setColorAt(n, _c.set(n % 7 === 0 ? 0x4a3018 : n % 3 ? 0xe8cf84 : 0xd3ae52)); bits.count = n + 1;
+    bits.setMatrixAt(n, _o.matrix); bits.setColorAt(n, _c.set(n % 7 === 0 ? 0x3a2412 : n % 3 ? 0xc9962f : 0xa8741e)); bits.count = n + 1;
   }
   bits.instanceMatrix.needsUpdate = true; if (bits.instanceColor) bits.instanceColor.needsUpdate = true;
 }
 
-function knurl(y0, y1, r) { const g = new T.Group; for (let y = y0; y < y1; y += .13) g.add(M(new T.TorusGeometry(r, .035, 6, 24), satin, [0, y, 0], [Math.PI / 2, 0, 0])); return g; }
+let knurlMat;
+function knurl(y0, y1, r) { // diamond-cut grip: one cylinder with a crosshatch bump
+  if (!knurlMat) {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d'); x.fillStyle = '#888'; x.fillRect(0, 0, 64, 64); x.strokeStyle = '#000'; x.lineWidth = 3;
+    for (let i = -64; i < 128; i += 16) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i + 64, 64); x.moveTo(i + 64, 0); x.lineTo(i, 64); x.stroke(); }
+    const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(10, (y1 - y0) * 6); knurlMat = satin.clone(); knurlMat.bumpMap = t; knurlMat.bumpScale = 3;
+  }
+  return M(new T.CylinderGeometry(r + .02, r + .02, y1 - y0, 32), knurlMat, [0, (y0 + y1) / 2, 0]);
+}
 function loop() {
   const pts = []; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2; pts.push(V(Math.cos(a) * .34 + .06, .06 + Math.max(0, Math.cos(a)) * .05, Math.sin(a) * .23)); }
   const ring = tube(pts, .042, steel, 64, 10, true);

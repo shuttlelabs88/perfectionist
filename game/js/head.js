@@ -2,12 +2,16 @@
 import * as T from '../vendor/three.module.min.js';
 
 const TYPES = { u2: Uint16Array, i2: Int16Array };
-async function pack(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw Error('Could not load ' + url);
-  const b = await r.arrayBuffer(), n = new DataView(b).getUint32(0, true);
+async function pack(name) { // assets are JS modules holding base64, so every visitor can load them
+  const s = (await import(`../assets/${name}.js`)).default;
+  const u = Uint8Array.fromBase64 ? Uint8Array.fromBase64(s) : Uint8Array.from(atob(s), c => c.charCodeAt(0)), b = u.buffer, n = new DataView(b).getUint32(0, true);
   const h = JSON.parse(new TextDecoder().decode(new Uint8Array(b, 4, n))), o = {};
   for (const [k, [t, off, len]] of Object.entries(h.arrays)) o[k] = new TYPES[t](b, 4 + n + off, len);
+  for (const k of Object.keys(o)) if (o[k + 'Idx']) { // expand sparse morphs
+    const idx = o[k + 'Idx'], v = o[k], d = new Int16Array(o.uv.length / 2 * 3);
+    for (let i = 0; i < idx.length; i++) { d[idx[i] * 3] = v[i * 3]; d[idx[i] * 3 + 1] = v[i * 3 + 1]; d[idx[i] * 3 + 2] = v[i * 3 + 2]; }
+    o[k] = d;
+  }
   return o;
 }
 const cm = a => { const f = new Float32Array(a.length); for (let i = 0; i < f.length; i++) f[i] = a[i] / 1000; return f; };
@@ -15,7 +19,13 @@ const unit = a => { const f = new Float32Array(a.length); for (let i = 0; i < f.
 const tex = (url, srgb = true) => new T.TextureLoader().loadAsync(url).then(t => { if (srgb) t.colorSpace = T.SRGBColorSpace; t.anisotropy = 8; return t; });
 
 let shared;
-export const MAX = 128; // lesions the shader can hold
+export const MAX = 128;
+// drop triangles that lie wholly under the towel (the shader also fades the edge)
+function visible(index, pos) {
+  const out = [], inside = i => { const x = pos[i * 3] / 7.7, y = (pos[i * 3 + 1] - .4) / (pos[i * 3 + 1] > 0 ? 9.2 : 30); return x * x + y * y < 1.02; };
+  for (let i = 0; i < index.length; i += 3) if (inside(index[i]) || inside(index[i + 1]) || inside(index[i + 2])) out.push(index[i], index[i + 1], index[i + 2]);
+  return new Uint16Array(out);
+} // lesions the shader can hold
 
 /* Tileable micro detail: R pores, G fine lines, B blotches, A water beads. */
 function detailTexture() {
@@ -132,15 +142,15 @@ float lq(vec3 p){ vec3 d=p-L0.xyz; float l=length(d); vec3 k=d/max(l,1e-5); floa
   return l/L0.w*(1.+.075*sin(dot(k,vec3(1.3,1.1,.6))+s)+.05*sin(dot(k,vec3(-1.9,2.1,.8))+s*1.7)); }
 float lesH(vec3 p){ if(gHas<.5) return 0.; float q=lq(p),r=L0.w; if(q>3.4) return 0.; float e=smoothstep(3.4,2.,q);
   float h=L1.z*exp(-q*q*.42)*e, live=max(L1.x,L1.y);
-  h+=live*r*.26*exp(-pow((q-1.35)/.42,2.));
+  h+=live*r*.11*exp(-pow((q-1.35)/.42,2.));
   h-=L1.y*r*1.0*(1.-smoothstep(.35,1.12,q));
   h+=L1.x*r*(.22*(1.-smoothstep(0.,.95,q))-.2*exp(-pow((q-.98)/.13,2.)));
   return h; }
 float skinH(vec2 u,vec3 p,float pores,float wet,float foam){
   vec4 a=texture2D(uDetail,u*DS), b=texture2D(uDetail,u*DS*2.37+.31);
   float h=-a.r*.0125*pores-b.r*.004*pores-a.g*.0042*uAge-b.g*.0022;
-  h+=texture2D(uDetail,u*DS*.8+.5).a*.03*smoothstep(.72,1.,wet)*(1.-smoothstep(.0,.3,foam));
-  h+=(b.a*.05+a.a*.05+a.b*.1+texture2D(uDetail,u*DS*5.).a*.012)*smoothstep(.05,.6,foam);
+  if(wet>.72) h+=texture2D(uDetail,u*DS*.8+.5).a*.03*smoothstep(.72,1.,wet)*(1.-smoothstep(.0,.3,foam));
+  if(foam>.05) h+=(b.a*.05+a.a*.05+a.b*.1+texture2D(uDetail,u*DS*5.).a*.012)*smoothstep(.05,.6,foam);
   return h+lesH(p); }
 vec3 bump(vec3 pos,vec3 n,float h,float hx,float hy,float fd){
   vec3 sx=dFdx(pos),sy=dFdy(pos),R1=cross(sy,n),R2=cross(n,sx); float det=dot(sx,R1)*fd;
@@ -165,15 +175,16 @@ const COLOR = `
   if(gHas>.5){ float q=lq(vP);
     base=mix(base,base*vec3(1.03,.58,.5),L2.x*exp(-q*q*.28)*smoothstep(3.4,2.,q)*.8);
     base=mix(base,base*vec3(.72,.58,.46),L1.x*L1.w*.6*exp(-pow(max(q-.85,0.)/.42,2.)));
-    float w=L2.z*(1.-smoothstep(.1,1.35,q)); base=mix(base,mix(min(base*2.1,vec3(.8)),vec3(.86,.70,.42),clamp(lum*1.3,.18,1.)),w*.82);
+    float w=L2.z*(1.-smoothstep(.25,1.15,q)); base=mix(base,mix(min(base*2.,vec3(.82)),vec3(.93,.87,.70),clamp(lum*1.3,.18,1.)),w*.85);
     float n=texture2D(uDetail,vP.xy*9.+L2.w).g, core=1.-smoothstep(.72,1.04,q);
-    vec3 pc=mix(vec3(.016,.010,.007),vec3(.17,.085,.035),clamp(smoothstep(.35,1.1,q)*.55+n*.22,0.,1.));
-    pc=mix(vec3(.55,.40,.20),pc,L1.w); gPlug=core*L1.x; base=mix(base,pc,gPlug*.97);
+    vec3 pc=mix(vec3(.055,.04,.028),vec3(.24,.15,.07),clamp(smoothstep(.3,1.05,q)*.6+n*.25,0.,1.));
+    pc=mix(vec3(.55,.40,.20),pc,L1.w); gPlug=core*L1.x; base=mix(base,pc,gPlug*.95); base=mix(base,mix(vec3(.62,.50,.30),base,.35)*(.55+lum*.6),L1.x*.5*smoothstep(.6,.88,q)*(1.-smoothstep(.92,1.15,q)));
     gHole=L1.y*(1.-smoothstep(.55,1.08,q)); base=mix(base,mix(vec3(.10,.018,.010),vec3(.30,.085,.05),smoothstep(0.,1.,q))*(.4+lum),gHole*.92);
     gBlood=L2.y*(1.-smoothstep(.6*L2.y,.95*L2.y+.25,q)); base=mix(base,vec3(.22,.004,.006),gBlood);
-    gGloss=max(gBlood,gHole*.5); }
+    gGloss=max(max(gBlood,gHole*.5),max(gPlug*.4,w*.55)); }
   gFoam=smoothstep(.06,.4,gSt.b+(dt.b-.5)*.22*step(.01,gSt.b));
   base=mix(base,vec3(.93,.94,.95)*(.86+.14*dt.a),gFoam*.95);
+  { vec2 c=vec2(vP.x/7.7,(vP.y-.4)/(vP.y>0.?9.2:30.)); base*=mix(.5,1.,smoothstep(1.,.8,dot(c,c))); }
   float occ=mix(1.,vAo,.85); base*=mix(vec3(occ),pow(vec3(occ),vec3(.74,1.03,1.08)),.8);
   diffuseColor.rgb=base;`;
 
@@ -189,7 +200,7 @@ function skinMaterial(u, map) {
     Object.assign(s.uniforms, u);
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>' + VERT)
       .replace('#include <morphnormal_vertex>', '#include <morphnormal_vertex>\n vec3 pOff=vec3(0.); vP=position; vAo=ao; vU=uv; press(position,objectNormal,pOff);')
-      .replace('#include <morphtarget_vertex>', '#include <morphtarget_vertex>\n transformed+=pOff+objectNormal*smoothstep(.1,.8,texture2D(uState,uv).b)*.16;');
+      .replace('#include <morphtarget_vertex>', '#include <morphtarget_vertex>\n transformed+=pOff+objectNormal*smoothstep(.1,.8,texture2D(uState,uv).b)*.07;');
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>' + FRAG)
       .replace('#include <map_fragment>', '#include <map_fragment>' + COLOR)
       .replace('#include <roughnessmap_fragment>', `float roughnessFactor=.56+.1*dt.g-.12*gSt.a; roughnessFactor=mix(roughnessFactor,.34,gSt.g*.6); roughnessFactor=mix(roughnessFactor,.8,gFoam); roughnessFactor=mix(roughnessFactor,.42,gPlug); roughnessFactor=mix(roughnessFactor,.12,gGloss);`)
@@ -200,7 +211,7 @@ function skinMaterial(u, map) {
       // cheap subsurface scattering: light wraps further in red than in blue
       .replace('#include <lights_physical_pars_fragment>', T.ShaderChunk.lights_physical_pars_fragment.replace(
         'reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );',
-        `{ vec3 w=vec3(.38,.13,.07); float nl=dot(gSoftN,directLight.direction); vec3 sss=max(vec3(0.),(vec3(nl)+w)/(1.+w)); sss=pow(sss,1.+w);
+        `{ vec3 w=vec3(.30,.12,.065); float nl=dot(gSoftN,directLight.direction); vec3 sss=max(vec3(0.),(vec3(nl)+w)/(1.+w)); sss=pow(sss,1.+w);
            reflectedLight.directDiffuse += sss*directLight.color*BRDF_Lambert( material.diffuseColor ); }`));
   };
   return m;
@@ -223,7 +234,7 @@ class SkinState {
       vertexShader: 'varying vec2 u; void main(){u=uv; gl_Position=vec4(position.xy,0.,1.);}',
       fragmentShader: `varying vec2 u; uniform sampler2D uPrev,uPos; uniform vec4 uB[6],uD[6],uDecay; uniform float uInit;
         void main(){ vec4 p=texture2D(uPos,u); vec4 s=texture2D(uPrev,u);
-          if(uInit>.5){ s=vec4(0.,0.,0.,p.a>.5?clamp(1.05-abs(p.x)*.085,.25,1.):0.); }
+          if(uInit>.5){ s=vec4(0.,0.,0.,p.a>.5?clamp(.62-abs(p.x)*.06,.15,.6):0.); }
           s=max(s-uDecay,0.);
           for(int i=0;i<6;i++){ float r=uB[i].w; if(r<=0.) continue; float d=distance(p.xyz,uB[i].xyz)/r; s+=uD[i]*(1.-smoothstep(.45,1.,d)); }
           gl_FragColor=clamp(s,0.,1.); }`, depthTest: false, depthWrite: false
@@ -238,30 +249,36 @@ class SkinState {
   }
   bakeIds(lesions) {
     const P = Array.from({ length: MAX }, (_, i) => lesions[i] ? new T.Vector4(...lesions[i].p.toArray(), lesions[i].r) : new T.Vector4(0, 0, 0, 0));
+    this.mesh.material.dispose();
     this.mesh.material = new T.ShaderMaterial({ side: T.DoubleSide, depthTest: false, uniforms: { L: { value: P } }, vertexShader: 'varying vec3 p; void main(){p=position; gl_Position=vec4(uv*2.-1.,0.,1.);}',
       fragmentShader: `varying vec3 p; uniform vec4 L[${MAX}]; void main(){ float b=4.2; int k=-1; for(int i=0;i<${MAX};i++){ if(L[i].w<=0.) continue; float d=distance(p,L[i].xyz)/L[i].w; if(d<b){b=d;k=i;} } gl_FragColor=vec4(float(k+1)/255.,0.,0.,1.); }` });
     this.run(this.id, this.scene, true);
   }
   brush(p, r, d) { this.brushes.push([p.clone(), r, d]); }
   step(dt, init = false) {
+    this.acc = (this.acc || 0) + dt;
+    const decay = init ? 0 : this.acc >= .1 ? this.acc : 0;
+    if (!init && !decay && !this.brushes.length) return this.a.texture;
+    if (decay) this.acc = 0; dt = decay;
     const u = this.paintM.uniforms; this.quad.material = this.paintM;
     do {
       const set = this.brushes.splice(0, 6);
       for (let i = 0; i < 6; i++) { const b = set[i]; if (b) { u.uB.value[i].set(b[0].x, b[0].y, b[0].z, b[1]); u.uD.value[i].set(...b[2]); } else u.uB.value[i].w = 0; }
-      u.uDecay.value.set(.004 * dt, .012 * dt, 0, 0); if (init) u.uDecay.value.set(0, 0, 0, 0);
+      u.uDecay.value.set(.006 * dt, .03 * dt, .02 * dt, 0);
       u.uInit.value = init ? 1 : 0; init = false; u.uPrev.value = this.a.texture;
       this.run(this.b, this.qs); [this.a, this.b] = [this.b, this.a]; dt = 0;
     } while (this.brushes.length);
     return this.a.texture;
   }
-  dispose() { for (const t of [this.a, this.b, this.pos, this.id]) t.dispose(); }
+  restore(lesions) { this.bakePos(); this.bakeIds(lesions); this.step(0, true); } // after a lost GPU context
+  dispose() { for (const t of [this.a, this.b, this.pos, this.id]) t.dispose(); this.paintM.dispose(); this.mesh.material.dispose(); this.quad.geometry.dispose(); }
 }
 
 /* ------------------------------ the head --------------------------------- */
 export async function loadHead(renderer, id, client) {
-  shared ??= Promise.all([pack('assets/head.bin'), tex('assets/lash.png'), tex('assets/eye.jpg')]).then(([d, lash, eye]) => ({ d, lash, eye, detail: detailTexture() }));
-  const [s, c, map, brow] = await Promise.all([shared, pack(`assets/${id}.bin`), tex(`assets/${id}.jpg`), tex(`assets/${id}-brow.png`)]);
-  const group = new T.Group, pos = cm(c.position), index = s.d.index, uv = s.uv ??= unit(s.d.uv);
+  shared ??= Promise.all([pack('head'), tex('assets/lash.png'), tex('assets/eye.jpg')]).then(([d, lash, eye]) => ({ d, lash, eye, detail: detailTexture() })).catch(e => { shared = null; throw e; });
+  const [s, c, map, brow] = await Promise.all([shared, pack(id), tex(`assets/${id}.jpg`), tex(`assets/${id}-brow.png`)]);
+  const group = new T.Group, pos = cm(c.position), index = visible(s.d.index, pos), uv = s.uv ??= unit(s.d.uv);
   if (!s.weld) { const m = new Map; s.weld = new Uint32Array(pos.length / 3); for (let i = 0; i < s.weld.length; i++) { const k = c.position[i * 3] + ',' + c.position[i * 3 + 1] + ',' + c.position[i * 3 + 2]; m.has(k) || m.set(k, i); s.weld[i] = m.get(k); } }
   const surf = new Surface(pos, index), geo = new T.BufferGeometry, nor = normals(pos, index, s.weld);
   geo.setIndex(new T.BufferAttribute(index, 1)); geo.setAttribute('position', new T.BufferAttribute(pos, 3)); geo.setAttribute('uv', new T.BufferAttribute(uv, 2)); geo.setAttribute('normal', new T.BufferAttribute(nor, 3));
@@ -301,6 +318,6 @@ export async function loadHead(renderer, id, client) {
   return {
     group, mesh, geo, surf, state, u, lesTex, marks, parts, detail: s.detail,
     morph(i, v) { for (const p of parts) p.morphTargetInfluences[i] = v; ey.visible = parts[0].morphTargetInfluences[2] > .02; },
-    dispose() { state.dispose(); map.dispose(); brow.dispose(); lesTex.dispose(); for (const p of parts) { p.geometry.dispose(); p.material.dispose(); } }
+    dispose() { state.dispose(); map.dispose(); brow.dispose(); lesTex.dispose(); geo.dispose(); for (const p of parts) { p.geometry.dispose(); p.material.dispose(); } }
   };
 }

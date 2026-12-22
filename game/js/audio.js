@@ -1,7 +1,7 @@
 // All sound is synthesised, so nothing has to download.
 let ctx, noise, master, loops = {}; export let muted = false;
 export function unlock() {
-  if (ctx) { ctx.state === 'suspended' && ctx.resume().catch(() => {}); return; }
+  if (ctx) { ctx.state !== 'running' && ctx.resume().catch(() => {}); return; }
   const A = window.AudioContext || window.webkitAudioContext; if (!A) return;
   try { ctx = new A; } catch { return; }
   master = ctx.createGain(); master.gain.value = muted ? 0 : .7; const comp = ctx.createDynamicsCompressor(); master.connect(comp); comp.connect(ctx.destination);
@@ -13,6 +13,9 @@ export function unlock() {
 }
 export function loop(id, v) { const g = loops[id]; if (g) g.gain.setTargetAtTime(v, ctx.currentTime, .05); }
 export function quiet() { for (const k in loops) loop(k, 0); }
+// iOS only unlocks audio on pointerup/click, and pauses it on calls or backgrounding
+for (const n of ['pointerup', 'click', 'keydown']) addEventListener(n, unlock, { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { if (!ctx) return; document.hidden ? ctx.suspend().catch(() => {}) : ctx.resume().catch(() => {}); });
 function burst(f0, f1, q, dur, vol, type = 'bandpass', delay = 0) { if (!ctx) return; const t = ctx.currentTime + delay, s = ctx.createBufferSource(), l = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = noise; l.type = type; l.Q.value = q; l.frequency.setValueAtTime(f0, t); l.frequency.exponentialRampToValueAtTime(f1, t + dur); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .006); g.gain.exponentialRampToValueAtTime(.001, t + dur); s.connect(l); l.connect(g); g.connect(master); s.start(t, Math.random()); s.stop(t + dur + .05); }
 function blip(f0, f1, dur, vol, delay = 0) { if (!ctx) return; const t = ctx.currentTime + delay, o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + .02); }
 export const pop = big => { const k = big ? .7 : 1.1 + Math.random() * .5; blip(300 * k, 1100 * k, .06, .3); burst(700 * k, 2200 * k, 4, big ? .16 : .08, big ? .9 : .5); if (big) burst(300, 900, 5, .2, .6, 'bandpass', .05); };
