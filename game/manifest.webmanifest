@@ -1,0 +1,1 @@
+{ "name": "Pore clinic", "short_name": "Pore clinic", "start_url": "./", "display": "fullscreen", "orientation": "portrait", "background_color": "#b9aea2", "theme_color": "#b9aea2", "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }] }

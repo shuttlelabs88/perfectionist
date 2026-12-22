@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<title>Pore clinic</title>
+<meta name="claude:search" content="A realistic 3D blackhead removal game for phones, in the style of ASMR skincare and pimple popping games. The player picks a client, zooms into the skin and uses fourteen tools such as a pore vacuum, loop extractor, tweezers, nose strip and charcoal peel. It shows a lifelike face wrapped in a towel with a tool tray below, and ends on a before and after photo.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#b9aea2">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.png"><link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Albert+Sans:wght@500;650;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-stage="pick">
+<canvas id="view" aria-label="Client’s face. Drag a tool over the skin to treat it."></canvas>
+<p id="load" role="status">Setting up the clinic…</p>
+
+<section id="pick">
+  <h1>Pore clinic</h1>
+  <div id="clients"></div>
+  <button id="start" class="go" disabled>Treat Leo</button>
+</section>
+
+<section id="play" hidden>
+  <header>
+    <div><b id="who"></b><span id="count"></span><div id="bar"><i></i></div><span id="calm"></span></div>
+    <button id="sound" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="w" d="M15 9a4.2 4.2 0 0 1 0 6M17.6 6.5a7.8 7.8 0 0 1 0 11"/><path class="x" d="M15.5 9.5l5 5m0-5l-5 5"/></svg></button>
+    <button id="finish">Finish</button>
+  </header>
+  <nav id="zones" aria-label="Zoom to">
+    <button data-v="face">Face</button><button data-v="brow">Brow</button><button data-v="nose">Nose</button><button data-v="left">Left</button><button data-v="right">Right</button><button data-v="chin">Chin</button>
+  </nav>
+  <div id="say" role="status"></div><div id="ring" hidden></div><div id="floats" aria-hidden="true"></div>
+  <footer id="tray">
+    <button id="next"><img alt="" width="40" height="40"><span></span><b></b></button>
+    <p id="tip"><span></span></p>
+    <div id="tools"></div>
+    <div id="tabs"><button data-k="Prep">Prep</button><button data-k="Extract">Extract</button><button data-k="Care">Care</button></div>
+  </footer>
+</section>
+
+<section id="result" hidden>
+  <div id="card">
+    <h2 id="verdict"></h2><div id="rate"></div>
+    <div id="ba"><i></i><span>Before</span><span>After</span><input id="cut" type="range" min="0" max="100" value="50" aria-label="Compare before and after"></div>
+    <div id="facts"></div>
+    <div class="row"><button id="back">Keep going</button><button id="again" class="go">Next client</button></div>
+  </div>
+</section>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
